@@ -8,6 +8,17 @@ manage) onto **group Managed Service Accounts (gMSAs)**: Active Directory accoun
 Windows generates and rotates by itself. Each recording server gets its own gMSA that only that
 computer can use. After the conversion, gmsactl keeps checking and repairing the result.
 
+- **Get it:** the latest `gmsactl-<version>.zip` from the
+  [Releases](https://github.com/Fridays-and-Mondays/milestone-xprotect-gmsa-convert-and-maintain/releases/latest)
+  page; compare it with its `.sha256` file before use.
+- **Start here:** [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md), beginning with a rehearsal
+  against a simulated installation that contacts nothing.
+- **Questions and ideas:** the repository's
+  [Discussions](https://github.com/Fridays-and-Mondays/milestone-xprotect-gmsa-convert-and-maintain/discussions);
+  bugs as Issues (without logs: see [SECURITY.md](SECURITY.md)); vulnerabilities privately through
+  the Security tab.
+- gmsactl is not a Milestone Systems product and is not supported by Milestone Systems.
+
 Pointed at a Milestone XProtect Management Server, it:
 
 - finds every Recording Server, Failover Recorder, failover group and other registered server;
