@@ -1,0 +1,39 @@
+name: ci
+on: { push: { branches: [main] }, pull_request: {} }
+permissions: { contents: read }
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: every .ps1 is ASCII or UTF-8 with BOM, parses; every .psd1 imports; every .json is well-formed
+        shell: pwsh
+        run: |
+          $fail = $false
+          Get-ChildItem -Recurse -Filter *.ps1 | ForEach-Object {
+            $b = [IO.File]::ReadAllBytes($_.FullName)
+            $bom = $b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF
+            if (($b | Where-Object { $_ -gt 127 } | Select-Object -First 1) -and -not $bom) { $fail = $true; "ENCODING: $($_.FullName) (PowerShell 5.1 reads a BOM-less file as ANSI)" }
+            $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$e)
+            if ($e) { $fail = $true; "PARSE: $($_.FullName): $($e[0].Message)" }
+          }
+          Get-ChildItem -Recurse -Filter *.psd1 | ForEach-Object { try { Import-PowerShellDataFile $_.FullName | Out-Null } catch { $fail = $true; "PSD1: $($_.FullName)" } }
+          Get-ChildItem -Recurse -Filter *.json | ForEach-Object { try { Get-Content -Raw $_.FullName | ConvertFrom-Json | Out-Null } catch { $fail = $true; "JSON: $($_.FullName)" } }
+          if ($fail) { exit 1 }
+      - name: tests (Pester 5)
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 5.5.0 -Force -Scope CurrentUser
+          Import-Module Pester -RequiredVersion 5.5.0
+          $r = Invoke-Pester tests -PassThru -Output Detailed
+          if ($r.FailedCount) { exit 1 }
+      - name: the bundle builds
+        shell: pwsh
+        run: ./New-GmsactlBundle.ps1 -OutDir dist
+      - name: the SBOM names the current version
+        shell: pwsh
+        run: |
+          $s = Get-Content -Raw sbom/gmsactl.cdx.json | ConvertFrom-Json
+          $v = (Import-PowerShellDataFile requirements.psd1).GmsactlVersion
+          if ($s.metadata.component.version -ne $v) { "SBOM version $($s.metadata.component.version) != gmsactl $v"; exit 1 }

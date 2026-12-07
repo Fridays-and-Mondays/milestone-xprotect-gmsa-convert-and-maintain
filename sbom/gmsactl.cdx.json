@@ -1,0 +1,88 @@
+{
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.5",
+ "serialNumber": "urn:uuid:eb6c1c44-e80e-4561-9f73-6f1a3b6e2b75",
+ "version": 1,
+ "metadata": {
+  "component": {
+   "type": "application",
+   "name": "gmsactl",
+   "version": "0.2.0",
+   "description": "PowerShell tool that converts Milestone XProtect services to group Managed Service Accounts and maintains them",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ]
+  },
+  "properties": [
+   {
+    "name": "note",
+    "value": "gmsactl is PowerShell source with no compiled or vendored code. The components below are installed separately on the admin workstation (requirements.psd1) or used only by the tests."
+   }
+  ]
+ },
+ "components": [
+  {
+   "bom-ref": "c-milestonepstools",
+   "type": "library",
+   "name": "MilestonePSTools",
+   "version": "25.2.61",
+   "supplier": {
+    "name": "Milestone Systems A/S"
+   },
+   "description": "Connects to the Management Server; lists recorders, failover groups, storage, archives and VMS roles.",
+   "properties": [
+    {
+     "name": "scope",
+     "value": "runtime (admin workstation)"
+    },
+    {
+     "name": "distribution",
+     "value": "https://www.powershellgallery.com/packages/MilestonePSTools"
+    }
+   ]
+  },
+  {
+   "bom-ref": "c-activedirectory",
+   "type": "library",
+   "name": "ActiveDirectory PowerShell module (RSAT)",
+   "supplier": {
+    "name": "Microsoft Corporation"
+   },
+   "description": "Creates groups and gMSAs; reads AD facts for the audit.",
+   "properties": [
+    {
+     "name": "scope",
+     "value": "runtime (admin workstation), Windows feature"
+    }
+   ]
+  },
+  {
+   "bom-ref": "c-pester",
+   "type": "library",
+   "name": "Pester",
+   "version": "5.5.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "description": "PowerShell test framework.",
+   "properties": [
+    {
+     "name": "scope",
+     "value": "test only (CI); never installed on Milestone hosts"
+    },
+    {
+     "name": "distribution",
+     "value": "https://www.powershellgallery.com/packages/Pester"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,49 @@
+name: release
+# Publishes a GitHub release when a tag gmsactl-v<version> is pushed. The tag must match $GmsactlVersion in
+# gmsactl.ps1 and GmsactlVersion in requirements.psd1. Steps: run the tests, build the bundle, create the
+# release with the zip, its SHA-256, requirements.psd1 and Install-GmsactlPrerequisites.ps1 as assets.
+# To release: merge the version bump to main, then
+#   git tag gmsactl-v<version> origin/main && git push origin gmsactl-v<version>
+# If the release already exists, its assets are replaced instead of failing.
+on:
+  push:
+    tags: ["gmsactl-v*"]
+permissions: { contents: write }
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: tag matches the tool's version
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}' -replace '^gmsactl-v', ''
+          $line = Get-Content gmsactl.ps1 | Where-Object { $_ -match "^\`$GmsactlVersion = '([^']+)'" } | Select-Object -First 1
+          $ver = $line -replace "^\`$GmsactlVersion = '([^']+)'.*$", '$1'
+          $req = (Import-PowerShellDataFile requirements.psd1).GmsactlVersion
+          if ($tag -ne $ver -or $tag -ne $req) { "tag $tag, gmsactl.ps1 $ver, requirements.psd1 $req must all match"; exit 1 }
+      - name: tests (Pester 5)
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 5.5.0 -Force -Scope CurrentUser
+          Import-Module Pester -RequiredVersion 5.5.0
+          $r = Invoke-Pester tests -PassThru -Output Detailed
+          if ($r.FailedCount) { exit 1 }
+      - name: build the bundle
+        shell: pwsh
+        run: ./New-GmsactlBundle.ps1 -OutDir dist
+      - name: create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#gmsactl-v}"
+          # this version's section only ("## Changes in <v>" up to the next "## Changes in")
+          awk -v h="## Changes in $v" '$0==h{on=1;next} on&&/^## Changes in /{exit} on' RELEASE-NOTES.md > dist/notes.md
+          [ -s dist/notes.md ] || cp RELEASE-NOTES.md dist/notes.md
+          assets=("dist/gmsactl-$v.zip" "dist/gmsactl-$v.zip.sha256" requirements.psd1 Install-GmsactlPrerequisites.ps1)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" --title "gmsactl $v" --notes-file dist/notes.md
+          fi

@@ -1,0 +1,8 @@
+dist/
+*.zip
+*.sha256
+gmsactl-logs/
+gmsactl-local-logs/
+/gmsactl-notify.psd1
+*.settings.json
+*.map.json

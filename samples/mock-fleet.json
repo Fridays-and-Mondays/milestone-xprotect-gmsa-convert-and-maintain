@@ -1,0 +1,71 @@
+{
+  "_comment": "Simulated fleet for gmsactl -Mock and the tests. One management host (with its own recorder), a dedicated 1:1 pair, a 2-member failover pool covering three primaries, one recorder on NETWORK SERVICE, one with no failover, a mobile server, and one Windows file server holding the archives.",
+  "ManagementServer": "MS10",
+  "Domain": "EXAMPLE",
+  "DnsDomain": "example.local",
+  "Hosts": [
+    { "Host": "MS10", "Services": [
+      { "Name": "MilestoneManagementServer", "DisplayName": "Milestone XProtect Management Server", "StartName": "NT AUTHORITY\\NetworkService", "State": "Running" },
+      { "Name": "MilestoneEventServerService", "DisplayName": "Milestone XProtect Event Server", "StartName": "NT AUTHORITY\\NetworkService", "State": "Running" },
+      { "Name": "MilestoneRecordingServerService", "DisplayName": "Milestone XProtect Recording Server", "StartName": "NT AUTHORITY\\NetworkService", "State": "Running" } ],
+      "AppPools": [ { "Name": "VideoOS IDP AppPool", "Identity": "NetworkService", "State": "Started" } ] },
+    { "Host": "REC11", "Services": [
+      { "Name": "MilestoneRecordingServerService", "DisplayName": "Milestone XProtect Recording Server", "StartName": "EXAMPLE\\svc-milestone", "State": "Running" },
+      { "Name": "MilestoneDataCollectorService", "DisplayName": "Milestone XProtect Data Collector Server", "StartName": "EXAMPLE\\svc-milestone", "State": "Running" } ],
+      "Usage": [ { "Account": "EXAMPLE\\svc-milestone", "Kind": "scheduled-task", "Item": "\\Backup\\NightlyExport" } ] },
+    { "Host": "FO11", "Services": [
+      { "Name": "MilestoneRecordingServerService", "DisplayName": "Milestone XProtect Recording Server", "StartName": "EXAMPLE\\svc-milestone", "State": "Running" },
+      { "Name": "MilestoneFailoverServerService", "DisplayName": "Milestone XProtect Failover Server", "StartName": "EXAMPLE\\svc-milestone", "State": "Running" } ] },
+    { "Host": "REC12", "Services": [
+      { "Name": "MilestoneRecordingServerService", "DisplayName": "Milestone XProtect Recording Server", "StartName": "EXAMPLE\\svc-milestone", "State": "Running" } ] },
+    { "Host": "REC13", "Services": [
+      { "Name": "MilestoneRecordingServerService", "DisplayName": "Milestone XProtect Recording Server", "StartName": "EXAMPLE\\svc-milestone", "State": "Running" } ] },
+    { "Host": "REC14", "Services": [
+      { "Name": "MilestoneRecordingServerService", "DisplayName": "Milestone XProtect Recording Server", "StartName": "EXAMPLE\\svc-milestone", "State": "Running" } ] },
+    { "Host": "REC15", "Services": [
+      { "Name": "MilestoneRecordingServerService", "DisplayName": "Milestone XProtect Recording Server", "StartName": "NT AUTHORITY\\NetworkService", "State": "Running" } ] },
+    { "Host": "REC16", "Services": [
+      { "Name": "MilestoneRecordingServerService", "DisplayName": "Milestone XProtect Recording Server", "StartName": "EXAMPLE\\svc-milestone", "State": "Running" } ] },
+    { "Host": "FO12", "Services": [
+      { "Name": "MilestoneRecordingServerService", "DisplayName": "Milestone XProtect Recording Server", "StartName": "EXAMPLE\\svc-milestone", "State": "Running" },
+      { "Name": "MilestoneFailoverServerService", "DisplayName": "Milestone XProtect Failover Server", "StartName": "EXAMPLE\\svc-milestone", "State": "Running" } ] },
+    { "Host": "FO13", "Services": [
+      { "Name": "MilestoneRecordingServerService", "DisplayName": "Milestone XProtect Recording Server", "StartName": "EXAMPLE\\svc-milestone", "State": "Running" },
+      { "Name": "MilestoneFailoverServerService", "DisplayName": "Milestone XProtect Failover Server", "StartName": "EXAMPLE\\svc-milestone", "State": "Running" } ] },
+    { "Host": "MOB10", "Services": [
+      { "Name": "Milestone XProtect Mobile Server", "DisplayName": "Milestone XProtect Mobile Server", "StartName": "EXAMPLE\\svc-mobile", "State": "Running" } ] }
+  ],
+  "Recorders": [
+    { "Host": "MS10", "Name": "Management recorder", "Storage": [ { "Kind": "live", "Name": "Local", "Path": "C:\\MediaDatabase" } ], "FailoverPartner": "", "FailoverPool": "" },
+    { "Host": "REC11", "Name": "Rec 1", "Storage": [ { "Kind": "live", "Name": "Local", "Path": "D:\\MediaDatabase" }, { "Kind": "archive", "Name": "Archive", "Path": "\\\\FS10\\Archive\\REC11" } ], "FailoverPartner": "FO11", "FailoverPool": "" },
+    { "Host": "REC12", "Name": "Rec 2", "Storage": [ { "Kind": "archive", "Name": "Archive", "Path": "\\\\FS10\\Archive\\REC12" } ], "FailoverPartner": "", "FailoverPool": "POOL-A" },
+    { "Host": "REC13", "Name": "Rec 3", "Storage": [ { "Kind": "archive", "Name": "Archive", "Path": "\\\\FS10\\Archive\\REC13" } ], "FailoverPartner": "", "FailoverPool": "POOL-A" },
+    { "Host": "REC14", "Name": "Rec 4", "Storage": [ { "Kind": "archive", "Name": "Archive", "Path": "\\\\FS10\\Archive\\REC14" } ], "FailoverPartner": "", "FailoverPool": "POOL-A" },
+    { "Host": "REC15", "Name": "Rec 5", "Storage": [ { "Kind": "live", "Name": "Local", "Path": "D:\\MediaDatabase" } ], "FailoverPartner": "", "FailoverPool": "POOL-A" },
+    { "Host": "REC16", "Name": "Rec 6", "Storage": [ { "Kind": "live", "Name": "Local", "Path": "D:\\MediaDatabase" } ], "FailoverPartner": "", "FailoverPool": "" }
+  ],
+  "Failovers": [
+    { "Host": "FO11", "Pool": "" },
+    { "Host": "FO12", "Pool": "POOL-A" },
+    { "Host": "FO13", "Pool": "POOL-A" }
+  ],
+  "Pools": [ { "Name": "POOL-A", "Members": [ "FO12", "FO13" ] } ],
+  "Other": [ { "Host": "MOB10", "Role": "MobileServer", "Source": "mock" } ],
+  "FileServers": [
+    { "Host": "FS10", "Windows": true, "Paths": [
+      { "Path": "\\\\FS10\\Archive\\REC11",
+        "ShareAces": [ { "Account": "EXAMPLE\\svc-milestone", "Right": "Change", "Type": "Allow" }, { "Account": "BUILTIN\\Administrators", "Right": "Full", "Type": "Allow" } ],
+        "NtfsAces": [ { "Identity": "EXAMPLE\\svc-milestone", "Rights": "Modify, Synchronize", "Type": "Allow", "Inherited": true } ] },
+      { "Path": "\\\\FS10\\Archive\\REC12",
+        "ShareAces": [ { "Account": "EXAMPLE\\svc-milestone", "Right": "Change", "Type": "Allow" } ],
+        "NtfsAces": [ { "Identity": "EXAMPLE\\svc-milestone", "Rights": "Modify, Synchronize", "Type": "Allow", "Inherited": true } ] },
+      { "Path": "\\\\FS10\\Archive\\REC13",
+        "ShareAces": [ { "Account": "EXAMPLE\\svc-milestone", "Right": "Change", "Type": "Allow" } ],
+        "NtfsAces": [ { "Identity": "EXAMPLE\\svc-milestone", "Rights": "Modify, Synchronize", "Type": "Allow", "Inherited": true } ] },
+      { "Path": "\\\\FS10\\Archive\\REC14",
+        "ShareAces": [ { "Account": "EXAMPLE\\Milestone Recorders", "Right": "Change", "Type": "Allow" } ],
+        "NtfsAces": [ { "Identity": "EXAMPLE\\Milestone Recorders", "Rights": "Modify, Synchronize", "Type": "Allow", "Inherited": true } ] }
+    ] }
+  ],
+  "VmsRoles": [ { "Account": "EXAMPLE\\svc-milestone", "Role": "Administrators" } ]
+}
