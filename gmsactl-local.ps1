@@ -83,7 +83,7 @@ if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProces
 $GrantPath = @(@($GrantPath) | ForEach-Object { $_ -split ';' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $ProtectPath = @(@($ProtectPath) | ForEach-Object { $_ -split ';' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $here = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
-$script:GmsactlLocalVersion = '0.2.1'
+$script:GmsactlLocalVersion = '0.2.2'
 $script:GmsaBuild = 'source'
 
 #region gmsactl-libs (the single-file build replaces this region with the libraries and the worker)

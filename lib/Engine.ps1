@@ -1461,7 +1461,7 @@ function Invoke-GmsaApply {
 function Get-GmsaNoCachedLogonText { param([object[]]$Rows)
   $v = @(@($Rows) | Where-Object { $_ -and $_.Before -and $_.Before.PSObject.Properties.Name -contains 'CachedLogons' } | ForEach-Object { [string]$_.Before.CachedLogons } | Select-Object -First 1)
   if (-not $v -or $v[0] -ne '0') { return '' }
-  return 'cached logons are off on this host (Winlogon CachedLogonsCount = 0): its gMSA services cannot start while no domain controller answers -- not at boot, not by hand, not by the recovery restarts. With 1 or more (Windows default 10; the DISA STIG allows up to 10) they start from the cached logon. gmsactl does not change it: it is a hardening policy setting.'
+  return 'cached logons are off on this host (Winlogon CachedLogonsCount = 0): its gMSA services cannot start while no domain controller answers -- not at boot, not by hand, not by the recovery restarts. With 1 or more they start from the cached logon (Windows default 10; the DISA STIGs allow up to 4 on Windows Server member servers and up to 10 on Windows 10/11, so 1 to 4 meets both). gmsactl does not change it: it is a hardening policy setting.'
 }
 function Invoke-GmsaVerify {
   param([hashtable]$Provider, [object]$Plan, [object]$Inventory, [string]$WorkDir = '')   # WorkDir: also update the status reports

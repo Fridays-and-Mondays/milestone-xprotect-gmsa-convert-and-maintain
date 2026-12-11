@@ -177,7 +177,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$GmsactlVersion = '0.2.1'
+$GmsactlVersion = '0.2.2'
 $script:GmsaBuild = 'source'
 $here = $PSScriptRoot
 #region gmsactl-libs (the single-file build replaces this region with the libraries and the worker)

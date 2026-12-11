@@ -6,7 +6,7 @@
 # Windows features come from Windows Update / WSUS or the Features on Demand media
 # (-Source for Add-WindowsCapability on a client, Install-WindowsFeature -Source on a server).
 @{
-    GmsactlVersion = '0.2.1'
+    GmsactlVersion = '0.2.2'
 
     PowerShell = @{
         MinimumVersion = '5.1'          # Windows PowerShell 5.1 or PowerShell 7.x

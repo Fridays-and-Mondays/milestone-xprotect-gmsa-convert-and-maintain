@@ -6,6 +6,12 @@ the servers, audits where each service account is used, plans the change, applie
 keeps cameras recording, and checks the result. Details: `README.md`, `CHANGE-MANAGEMENT.md`,
 `KERBEROS-SPN.md` and `MOBILE-SERVER-ACCOUNT.md` in the zip.
 
+## Changes in 0.2.2
+
+- Corrected the DISA STIG limit for cached logons quoted in the cached-logons warning and the README: 4 or
+  fewer on Windows Server member servers (WN22-MS-000050), 10 or fewer on Windows 10/11 (WN11-SO-000085).
+  0.2.1 said 10 for all.
+
 ## Changes in 0.2.1
 
 **Recorders start after a reboot while no domain controller answers.** Observed in testing (Windows 11,

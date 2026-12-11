@@ -960,8 +960,9 @@ including starts by hand. Why the cached logon stops working then is not known (
 
 So, for a recorder to record after a reboot while its domain controllers are out of reach:
 
-- **Cached logons must be on.** Some hardening baselines set `CachedLogonsCount` to 0 on servers (the DISA
-  STIG requires 10 or fewer, not 0). With 0, a gMSA service cannot start until a domain controller answers.
+- **Cached logons must be on.** Some hardening baselines set `CachedLogonsCount` to 0 on servers. The DISA
+  STIGs require 4 or fewer on domain-joined Windows Server member servers (WN22-MS-000050) and 10 or fewer on
+  Windows 10/11 (WN11-SO-000085), not 0, so a value from 1 to 4 meets both. With 0, a gMSA service cannot start until a domain controller answers.
   gmsactl does not change this policy setting: apply and verify report each converted host where it is 0.
   The cache holds one entry per account that signed in, so a recorder where many different people sign in
   interactively can push the service's entry out of a small cache.
@@ -1123,7 +1124,7 @@ the zip.
 ```powershell
 # 1. check the download, then unblock the zip BEFORE extracting it (extracted files inherit the
 #    'downloaded from the internet' mark otherwise)
-$v = '0.2.1'                                              # the release being installed
+$v = '0.2.2'                                              # the release being installed
 (Get-FileHash ".\gmsactl-$v.zip" -Algorithm SHA256).Hash.ToLower()
 Get-Content ".\gmsactl-$v.zip.sha256"                      # the first word must be the same hash
 Unblock-File ".\gmsactl-$v.zip"
