@@ -140,6 +140,7 @@ param(
   [string[]]$AcceptFileServer = @(),     # plan: file servers not read whose risk is accepted (their recorders converted anyway; kept in the settings)
   [string[]]$AcceptFileServerGroup = @(),   # plan: AD group(s) the gMSAs join on the -AcceptFileServer servers (DOMAIN\group; 'skip' = none, not recommended)
   [switch]$GapParallel,                 # plan: recorders without a failover convert together in one wave (asked once in an interactive plan, kept)
+  [switch]$NoStartupSettings,           # plan: leave the Milestone services' start type and recovery actions as they are (kept; -NoStartupSettings:$false sets them again)
   [string]$LogonRightGroup = '',        # plan: the policy's group gMSAs join for "Log on as a service" when their old account is not known (asked once, kept)
   [switch]$RollbackToNetworkService,    # rollback: put the hosts' gMSA services on NETWORK SERVICE (Milestone's default) instead of their old accounts
   [int]$CipherDays = 7,                 # kerberos: days of DC ticket events searched for ciphers weaker than the target (0 = skip)
@@ -176,7 +177,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$GmsactlVersion = '0.2.0'
+$GmsactlVersion = '0.2.1'
 $script:GmsaBuild = 'source'
 $here = $PSScriptRoot
 #region gmsactl-libs (the single-file build replaces this region with the libraries and the worker)
@@ -255,6 +256,7 @@ function Get-Provider {
 }
 $DomainGiven = $PSBoundParameters.ContainsKey('Domain')
 $QuietDaysGiven = $PSBoundParameters.ContainsKey('MinQuietDays')
+$NoStartupGiven = $PSBoundParameters.ContainsKey('NoStartupSettings')
 $script:ManagementServer = $ManagementServer; $script:Credential = $Credential; $script:Domain = $Domain; $script:DnsDomain = $DnsDomain
 if ($Mock) {   # the simulated fleet names its own Management Server and domain
   $mf = Get-Content -Raw -Path $Mock | ConvertFrom-Json
@@ -344,7 +346,7 @@ function Invoke-Command1 {
                  if ($unread) { $script:ExitCode = 2 }
                  Stop-GmsaJournal @{ result = $(if ($unread) { "done; $unread host(s) not read" } else { 'done' }) } }
     'audit'    { $p = Get-Provider; $k = Start-Run 'audit'; [void](Invoke-GmsaAudit -Provider $p -Inventory (Get-Inventory $k) -WorkDir $WorkDir -GroupPrefix $GroupPrefix -ManagementServer (Get-Ms)); Stop-GmsaJournal @{ result = 'done' } }
-    'plan'     { $k = Start-Run 'plan'; [void](Invoke-GmsaPlanCmd -Inventory (Get-Inventory $k) -WorkDir $WorkDir -GroupPrefix $GroupPrefix -IncludeBuiltIn:$IncludeBuiltIn -PoolReserve $PoolReserve -MaxWave $MaxWave -AllowRecordingGap:$AllowRecordingGap -Interactive:(Test-GmsaInteractive) -AcceptFileServer $AcceptFileServer -AcceptFileServerGroup $AcceptFileServerGroup -LogonRightGroup $LogonRightGroup -Provider $script:Provider -GapParallel:$GapParallel); Stop-GmsaJournal @{ result = 'done' } }
+    'plan'     { $k = Start-Run 'plan'; [void](Invoke-GmsaPlanCmd -Inventory (Get-Inventory $k) -WorkDir $WorkDir -GroupPrefix $GroupPrefix -IncludeBuiltIn:$IncludeBuiltIn -PoolReserve $PoolReserve -MaxWave $MaxWave -AllowRecordingGap:$AllowRecordingGap -Interactive:(Test-GmsaInteractive) -AcceptFileServer $AcceptFileServer -AcceptFileServerGroup $AcceptFileServerGroup -LogonRightGroup $LogonRightGroup -Provider $script:Provider -GapParallel:$GapParallel -NoStartupSettings $(if ($NoStartupGiven) { [bool]$NoStartupSettings } else { $null })); Stop-GmsaJournal @{ result = 'done' } }
     'permissions' { $p = Get-Provider
                  $kk = Get-GmsaShortName (Get-Ms)
                  if (-not (Test-Path (Get-GmsaFile $WorkDir $kk '.plan.json'))) {

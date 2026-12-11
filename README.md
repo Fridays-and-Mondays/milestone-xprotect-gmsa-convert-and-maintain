@@ -148,6 +148,11 @@ the change report, [KERBEROS-SPN.md](KERBEROS-SPN.md) the SPN phase, and
      `MOBILE-SERVER-ACCOUNT.md`).
 
    The Management, Event and Log Server are not changed.
+
+   **Start settings** (on every host that runs on its gMSA, unless `-NoStartupSettings`): each automatic
+   Milestone service gets recovery actions that restart it after 1, 2 and 5 minutes, then every 5 minutes,
+   and starts without delay (a Delayed Start service is set back to Automatic). Manual and Disabled services
+   are left alone. Nothing restarts. See "Starting when no domain controller answers".
 7. **Kerberos SPNs**: for each host now on its gMSA, the VideoOS SPNs of its services (Data Collector
    7609; Failover Server 8990 on failover recorders) are removed from any other account and added to
    the gMSA, with the AD account (`-SpnCredential` gives another). Rights to write
@@ -342,6 +347,7 @@ not read every host, apply had a failed step, verify or a check found something 
 | `-ProtectPath` | storage paths to mark PROTECTED (write access removed on purpose): skipped by plan, apply, verify and register. Kept in `gmsactl-logs\gmsactl-protected-paths.csv`; delete a row to undo |
 | `-AliasName` | discover: other names clients use for a server, `'<alias>=<server>'` (kept in the settings). The plan registers their SPNs (see "Other names of the servers") |
 | `-FailoverMember` | discover: failover recorders of a failover group the Management Server returns with no members, `'<group>=<host>,<host>'` (asked interactively; kept in the settings). Each is read like any other host and must run a Failover Server |
+| `-NoStartupSettings` | plan: leave the Milestone services' start type and recovery actions as they are (no `startup:<host>` steps). Kept in the settings; `-NoStartupSettings:$false` plans them again |
 | `-GapParallel` | plan: recorders converted without a failover go in one wave, all at once (`-MaxWave` limits it), instead of one at a time. Asked by an interactive plan when there are several; kept in the settings |
 | `-KerberosEncryption`, `-CipherDays` | kerberos: gMSA encryption target `AES256` (default) or `AES128,AES256`; days of DC ticket events to search (7; 0 = skip) |
 | `-NtlmDays`, `-Troubleshoot`, `-NtlmCollector`, `-IdpLogPath` | ntlm: days of logons audited (7; never before the last gmsactl change); run the troubleshooting after a FAIL without asking; `Install` or `Remove` the hourly collector task; the IDP log folder (default `C:\ProgramData\Milestone\IDP\Logs`) |
@@ -935,6 +941,41 @@ removal went through. So for a server that is gone, gmsactl prints these steps w
 
 Accepting the risk (`a`) is the alternative.
 
+## Starting when no domain controller answers
+
+A service on a gMSA signs in to the domain each time it starts. When no domain controller answers, Windows
+can still sign it in from the host's cached logon, the same way a laptop signs a user in off the network.
+Observed in testing (Windows 11, XProtect 2024 R2, every domain controller blocked from the recorder at boot,
+several boots):
+
+| Host settings | Result |
+|---|---|
+| cached logons on (`CachedLogonsCount` 10, the Windows default), Automatic start (as installed) | both services ran. A logon about 25 s after boot failed (7038, "the specified domain either does not exist or could not be contacted"); logons 40-90 s after boot succeeded from the cached logon, and the recovery restart one minute after the failed one did too |
+| cached logons on, Automatic (Delayed Start) | both services stayed stopped: the first attempt came about 2.5 minutes after boot, and every logon from then on failed until a domain controller answered |
+| cached logons off (`CachedLogonsCount` 0) | both services stayed stopped until a domain controller answered |
+| cached logons off, gmsactl start settings, domain controller back after 7 minutes, nothing done by hand | the restarts failed while no domain controller answered; the next 5-minute restart after it answered started both services |
+
+In every boot, logons later than about 2.5 minutes after boot failed while no domain controller answered,
+including starts by hand. Why the cached logon stops working then is not known (UNVERIFIED).
+
+So, for a recorder to record after a reboot while its domain controllers are out of reach:
+
+- **Cached logons must be on.** Some hardening baselines set `CachedLogonsCount` to 0 on servers (the DISA
+  STIG requires 10 or fewer, not 0). With 0, a gMSA service cannot start until a domain controller answers.
+  gmsactl does not change this policy setting: apply and verify report each converted host where it is 0.
+  The cache holds one entry per account that signed in, so a recorder where many different people sign in
+  interactively can push the service's entry out of a small cache.
+- **The services must start right after boot, not delayed.** gmsactl's start settings (plan step
+  `startup:<host>`) set an Automatic (Delayed Start) Milestone service back to Automatic.
+- **A failed start must be retried.** The XProtect installer's recovery actions restart a service twice and
+  then stop. gmsactl's start settings restart it after 1, 2 and 5 minutes, then every 5 minutes (a failed
+  logon counts as a failure), so the first retry still falls in the window after boot, and a service that
+  missed the window starts by itself once a domain controller answers again.
+
+The values each service had are kept in the work folder (`<host>.startup-before.json`); a rollback of the
+host puts them back. UNVERIFIED: a boot with no domain controller after the gMSA's password changed and
+before the service signed in again with the new one; other Windows versions.
+
 ## Rolling back a failed conversion (`rollback`, menu 14)
 
 When a conversion fails and leaves a host's services stopped on its gMSA, an interactive apply lists
@@ -1082,7 +1123,7 @@ the zip.
 ```powershell
 # 1. check the download, then unblock the zip BEFORE extracting it (extracted files inherit the
 #    'downloaded from the internet' mark otherwise)
-$v = '0.2.0'                                              # the release being installed
+$v = '0.2.1'                                              # the release being installed
 (Get-FileHash ".\gmsactl-$v.zip" -Algorithm SHA256).Hash.ToLower()
 Get-Content ".\gmsactl-$v.zip.sha256"                      # the first word must be the same hash
 Unblock-File ".\gmsactl-$v.zip"

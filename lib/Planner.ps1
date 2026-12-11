@@ -367,6 +367,19 @@ function Get-GmsaNetSvcCandidates {
                              Reason = "runs as $($s.StartName); NETWORK SERVICE needs no password and no domain account" } } } })
 }
 
+# Start settings (svc-startup step): the automatic Milestone services of a host that runs, or is about to run, on
+# its gMSA -- those on the gMSA or on one of the old accounts the conversion moves. Manual and Disabled ones are
+# left alone (a failover host's Recording Server is Manual: its Failover Server starts it).
+$script:GmsaStartupActions = 'restart/60000/restart/120000/restart/300000'   # sc.exe failure actions= (Invoke-GmsaStartupOnHost uses the same default)
+function Get-GmsaStartupServices {
+  param([object]$HostRec, [object]$Decision)
+  $accts = @(@($Decision.OldAccounts) + @([string]$Decision.Gmsa) | Where-Object { $_ })
+  return @(Get-GmsaMilestoneServices $HostRec | Where-Object {
+      $m = if ($_.PSObject.Properties.Name -contains 'StartMode' -and $_.StartMode) { [string]$_.StartMode } else { 'Auto' }
+      $a = [string]$_.StartName
+      $m -eq 'Auto' -and @($accts | Where-Object { Test-GmsaAccountIs $a $_ }).Count } | ForEach-Object { [string]$_.DisplayName } | Sort-Object -Unique)
+}
+
 # The plan id with what it covers, for people: "11bbc5c0ebf1 (6 recorders to convert, made yyyy-MM-dd HH:mm)".
 # The id itself is the first 12 hex digits of a SHA-256 over every step: the same plan always has the same
 # id, any change to what apply would do gives a new one, and the journal records finished steps per id.
@@ -390,7 +403,8 @@ function New-GmsaPlan {
         [hashtable]$PriorOld = @{},                                 # host -> old network identities from an earlier plan (hosts already converted)
         [switch]$GapParallel,                                       # recorders without a failover convert in one wave, not one by one
         [object[]]$AcceptedFileServers = @(),                       # file servers not read whose risk the operator accepted (storage, menu 17): {Server; Accepted; By}
-        [string]$LogonRightGroup = '')                              # the policy's group a gMSA joins for "Log on as a service" when its old account is not known (asked once)
+        [string]$LogonRightGroup = '',                              # the policy's group a gMSA joins for "Log on as a service" when its old account is not known (asked once)
+        [switch]$NoStartupSettings)                                 # leave the services' start type and recovery actions as they are
   $GapHosts = @($GapHosts | ForEach-Object { Get-GmsaShortName $_ }); $BuiltInHosts = @($BuiltInHosts | ForEach-Object { Get-GmsaShortName $_ })
   $domain = [string]$Inventory.Domain
   $hosts  = @{}; foreach ($h in @($Inventory.Hosts)) { $hosts[(Get-GmsaShortName $h.Host)] = $h }
@@ -705,6 +719,20 @@ function New-GmsaPlan {
     }
   }
 
+  # 6 start settings: each automatic Milestone service on a host that runs on its gMSA starts as soon as Windows
+  # starts services (not delayed: with no domain controller, the cached logon worked only in the first minutes
+  # after boot) and is restarted after 1, 2 and 5 minutes, then every 5 minutes, when it fails -- including a
+  # failed logon at start (Invoke-GmsaStartupOnHost)
+  if (-not $NoStartupSettings) {
+    foreach ($d in @($decisions.Values | Where-Object { $_.Action -in 'Convert','Done' -and $_.Gmsa } | Sort-Object Host)) {
+      $c = Get-GmsaShortName $d.Host; $hr = $hosts[$c]
+      if (-not $hr -or -not $hr.Reachable) { continue }
+      $names = @(Get-GmsaStartupServices -HostRec $hr -Decision $d); if (-not $names) { continue }
+      $conv = @($steps | Where-Object { ($_.Kind -eq 'convert-failover' -and $_.Target -eq $c) -or ($_.Kind -eq 'convert-wave' -and @($_.Detail.Primaries | ForEach-Object { $_.Host }) -contains $c) } | ForEach-Object { $_.Id })
+      & $add "startup:$c" 6 'svc-startup' $c ([ordered]@{ Host = $c; Services = $names; Gmsa = "$domain\$($d.Gmsa)" }) $conv
+    }
+  }
+
   # 7 Kerberos SPNs: after a host runs as its gMSA, the VideoOS SPNs of its services move to (or are
   # created on) the gMSA. Hosts already on their gMSA get the step too (converted by an earlier run).
   # Needs a Domain Admin (or delegated Write servicePrincipalName): a separate account, asked for at
@@ -749,7 +777,7 @@ function New-GmsaPlan {
   [pscustomobject][ordered]@{
     PlanId = $planId; ManagementServer = $Inventory.ManagementServer; Domain = $domain; GroupPrefix = $GroupPrefix
     Created = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
-    Options = [ordered]@{ IncludeBuiltIn = [bool]$IncludeBuiltIn; PoolReserve = $PoolReserve; MaxWave = $MaxWave; AllowRecordingGap = [bool]$AllowRecordingGap; GapHosts = @($GapHosts); BuiltInHosts = @($BuiltInHosts); NetSvc = @($NetSvc); FileAccess = $FileAccess }
+    Options = [ordered]@{ IncludeBuiltIn = [bool]$IncludeBuiltIn; PoolReserve = $PoolReserve; MaxWave = $MaxWave; AllowRecordingGap = [bool]$AllowRecordingGap; GapHosts = @($GapHosts); BuiltInHosts = @($BuiltInHosts); NetSvc = @($NetSvc); FileAccess = $FileAccess; StartupSettings = (-not $NoStartupSettings) }
     Decisions = @($decisions.Values | Sort-Object Host); Steps = @($steps); Warnings = @($warnings); AcceptedRisks = @($accepted)
   }
 }

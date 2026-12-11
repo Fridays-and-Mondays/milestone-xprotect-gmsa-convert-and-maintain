@@ -3726,3 +3726,91 @@ Describe 'aliases: other names of the servers get SPNs, ntlm judges a CNAME by i
     $res.Verdicts['REC11'] | Should -Be 'FAIL'
   }
 }
+
+Describe 'Start settings: automatic start and recovery restarts (svc-startup)' {
+  It 'plans one step per converted host after its conversion, applies it and verify reports it' {
+    $r = Invoke-Rehearsal -Fleet (Get-Fleet)
+    $r.Result.failed | Should -Be 0
+    $conv = @($r.Plan.Decisions | Where-Object { $_.Action -in 'Convert', 'Done' } | ForEach-Object { Get-GmsaShortName $_.Host } | Sort-Object)
+    $su = @($r.Plan.Steps | Where-Object { $_.Kind -eq 'svc-startup' })
+    @($su | ForEach-Object { $_.Target } | Sort-Object) -join ',' | Should -Be ($conv -join ',')
+    foreach ($s in $su) { $s.Phase | Should -Be 6; @($s.After | Where-Object { $_ -like 'wave:*' -or $_ -like 'fo:*' }).Count | Should -BeGreaterThan 0 }
+    $h = Get-GmsaMockHost $r.State 'REC11'
+    foreach ($sv in @($h.Services)) { $sv.Delayed | Should -BeFalse; $sv.Actions | Should -Be 'restart/60000/restart/120000/restart/300000'; $sv.Reset | Should -Be 86400 }
+    $v = Invoke-GmsaVerify -Provider $r.Provider -Plan $r.Plan -Inventory $r.Inventory 6>&1 | Out-String
+    $v | Should -Match '2 service\(s\): automatic start, restart after 1, 2 and 5 minutes, then every 5'
+  }
+  It 'keeps what each service had before, and rollback puts it back' {
+    $r = Invoke-Rehearsal -Fleet (Get-Fleet)
+    $b = @(Read-GmsaStartupBefore $r.Work 'REC11')
+    $b.Count | Should -Be 2
+    ($b | Where-Object DisplayName -eq 'Milestone XProtect Recording Server').Actions | Should -Be 'restart/60000/restart/60000'
+    Restore-GmsaStartupIfSaved $r.Provider $r.Work 'REC11' 6>$null
+    $sv = @((Get-GmsaMockHost $r.State 'REC11').Services | Where-Object DisplayName -eq 'Milestone XProtect Recording Server')[0]
+    $sv.Delayed | Should -BeFalse; $sv.Actions | Should -Be 'restart/60000/restart/60000'; $sv.Reset | Should -Be 600
+    Test-Path (Get-GmsaStartupBeforePath $r.Work 'REC11') | Should -BeFalse
+  }
+  It 'never overwrites the recorded values on a later run' {
+    $w = New-TestWork
+    $row = { param($a) [pscustomobject]@{ Result = 'OK'; Before = [pscustomobject]@{ DisplayName = 'Milestone XProtect Recording Server'; StartMode = 'Auto'; Delayed = $false; Reset = 600; Actions = $a } } }
+    Save-GmsaStartupBefore $w 'REC11' @(& $row 'restart/60000')
+    Save-GmsaStartupBefore $w 'REC11' @(& $row 'restart/60000/restart/120000/restart/300000')
+    @(Read-GmsaStartupBefore $w 'REC11').Count | Should -Be 1
+    (Read-GmsaStartupBefore $w 'REC11')[0].Actions | Should -Be 'restart/60000'
+  }
+  It 'leaves a Manual service alone (a failover host''s Recording Server)' {
+    $r = Invoke-Rehearsal -Fleet (Get-Fleet) -Setup { param($s) foreach ($x in @((Get-GmsaMockHost $s 'FO11').Services | Where-Object DisplayName -eq 'Milestone XProtect Recording Server')) { $x.StartMode = 'Manual' } }
+    $st = @($r.Plan.Steps | Where-Object { $_.Id -eq 'startup:FO11' })[0]
+    @($st.Detail.Services) | Should -Be @('Milestone XProtect Failover Server')
+  }
+  It 'is left out with -NoStartupSettings, and the choice is kept' {
+    $f = Get-Fleet; $w = New-TestWork; $env:NO_COLOR = '1'
+    $st = New-GmsaMockState $f; $p = Get-GmsaMockProvider $st
+    [void](Start-GmsaJournal -Path (Get-GmsaJournalPath $w $f.ManagementServer) -Op 'test' -Argv @('test'))
+    $inv = Invoke-GmsaDiscover -Provider $p -ManagementServer $f.ManagementServer -WorkDir $w -Domain $f.Domain -DnsDomain $f.DnsDomain 6>$null
+    $pick = { param($o) @($o | Where-Object { $_ -is [pscustomobject] -and $_.PSObject.Properties.Name -contains 'PlanId' })[-1] }
+    $p1 = & $pick (Invoke-GmsaPlanCmd -Inventory $inv -WorkDir $w -GroupPrefix 'MilestoneHosts' -NoStartupSettings $true 6>$null)
+    @($p1.Steps | Where-Object Kind -eq 'svc-startup').Count | Should -Be 0
+    $p2 = & $pick (Invoke-GmsaPlanCmd -Inventory $inv -WorkDir $w -GroupPrefix 'MilestoneHosts' 6>$null)
+    @($p2.Steps | Where-Object Kind -eq 'svc-startup').Count | Should -Be 0
+    $p3 = & $pick (Invoke-GmsaPlanCmd -Inventory $inv -WorkDir $w -GroupPrefix 'MilestoneHosts' -NoStartupSettings $false 6>$null)
+    @($p3.Steps | Where-Object Kind -eq 'svc-startup').Count | Should -BeGreaterThan 0
+  }
+  It 'verify warns when a service no longer has the settings' {
+    $r = Invoke-Rehearsal -Fleet (Get-Fleet)
+    foreach ($x in @((Get-GmsaMockHost $r.State 'REC12').Services)) { $x.Delayed = $true }
+    (Invoke-GmsaVerify -Provider $r.Provider -Plan $r.Plan -Inventory $r.Inventory 6>&1 | Out-String) | Should -Match 'REC12.*start settings changed since gmsactl set them: Recording Server \(Delayed Start'
+  }
+  It 'fails the step when the change is refused, and the conversion stays done' {
+    $r = Invoke-Rehearsal -Fleet (Get-Fleet) -Setup { param($s) $s.StartupFail = @('REC12') }
+    $state = Get-GmsaStepState (Read-GmsaJournal (Get-GmsaJournalPath $r.Work $r.Plan.ManagementServer)) $r.Plan.PlanId
+    $state['startup:REC12'] | Should -Be 'FAILED'
+    $state['startup:REC11'] | Should -Be 'OK'
+    @((Get-GmsaMockHost $r.State 'REC12').Services | Where-Object { $_.StartName -notmatch 'gmsa|\$$' }).Count | Should -Be 0
+  }
+  It 'describes the change for change management' {
+    $r = Invoke-Rehearsal -Fleet (Get-Fleet)
+    $st = @($r.Plan.Steps | Where-Object { $_.Id -eq 'startup:REC11' })[0]
+    $b = Get-GmsaChangeBrief -Step $st -Plan $r.Plan -Inventory $r.Inventory
+    $b.Backout | Should -Match 'startup-before\.json'
+    $b.Impact | Should -Match 'Nothing restarts now'
+  }
+  It 'sets a delayed service back to automatic, and rollback makes it delayed again' {
+    $r = Invoke-Rehearsal -Fleet (Get-Fleet) -Setup { param($s) foreach ($x in @((Get-GmsaMockHost $s 'REC13').Services)) { $x | Add-Member -NotePropertyName Delayed -NotePropertyValue $true -Force } }
+    $sv = @((Get-GmsaMockHost $r.State 'REC13').Services)[0]
+    $sv.Delayed | Should -BeFalse
+    (Read-GmsaStartupBefore $r.Work 'REC13')[0].Delayed | Should -BeTrue
+    Restore-GmsaStartupIfSaved $r.Provider $r.Work 'REC13' 6>$null
+    $sv.Delayed | Should -BeTrue
+  }
+}
+Describe 'Start settings: cached logons off' {
+  It 'apply and verify warn on a host with CachedLogonsCount 0, and only there' {
+    $r = Invoke-Rehearsal -Fleet (Get-Fleet) -Setup { param($s) $s.CachedLogons['REC13'] = '0' }
+    $r.Result.failed | Should -Be 0
+    $v = Invoke-GmsaVerify -Provider $r.Provider -Plan $r.Plan -Inventory $r.Inventory 6>&1 | Out-String
+    $v | Should -Match 'REC13.*cached logons are off on this host'
+    $v | Should -Not -Match 'REC12[^\r\n]*cached logons are off'
+    Get-GmsaNoCachedLogonText @([pscustomobject]@{ Before = [pscustomobject]@{ CachedLogons = '' } }) | Should -Be ''
+  }
+}

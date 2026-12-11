@@ -242,6 +242,25 @@ Needs first, Status**. The kinds are:
 - **Back-out:** set the services back to the old account and restore `idp.sec.pre-netsvc.bak`. The role
   member can be removed in the Management Client (Roles).
 
+### Phase 6: `startup:<host>`, start settings (hosts on their gMSA)
+
+- **What:** each automatic Milestone service on a host that runs on its gMSA is restarted after 1, 2 and 5
+  minutes, then every 5 minutes, when it fails, including a failed logon at start; the failure count resets
+  after one day. A service set to Automatic (Delayed Start) is set back to Automatic. With no domain
+  controller at boot, the cached logon worked only in the first minutes after boot (README, "Starting when no
+  domain controller answers"); the restarts also start a service that missed that window once a domain
+  controller answers again.
+- **How:** over WinRM, `sc.exe failure <service> reset= 86400 actions=
+  restart/60000/restart/120000/restart/300000`, and `sc.exe config <service> start= auto` where it was
+  delayed. Manual and Disabled services (a failover host's Recording Server) are not changed. The values
+  found are kept in the work folder (`<host>.startup-before.json`); a later run does not overwrite them.
+- **Reported, not changed:** a host with cached logons off (`CachedLogonsCount` 0), where its gMSA
+  services cannot start while no domain controller answers.
+- **Impact:** nothing restarts now. The settings take effect at the next failure or boot.
+- **Back-out:** a rollback of the host puts the recorded values back; by hand, `sc.exe failure` with the
+  recorded reset and actions (and `sc.exe config <service> start= delayed-auto` where it was delayed).
+  `-NoStartupSettings` at plan leaves the step out.
+
 ### Phase 7: `spn:<host>`, Kerberos SPNs to the gMSA
 
 - **What:** the VideoOS service principal names of the host's Milestone services

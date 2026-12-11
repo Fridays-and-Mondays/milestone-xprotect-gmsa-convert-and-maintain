@@ -135,7 +135,7 @@ function Get-GmsaPlanJoinGroups { param([object]$Plan)
 # ---------------------------------------------------------------------------------------------------
 function Read-GmsaSettings { param([string]$WorkDir, [string]$ManagementServer)
   $p = Get-GmsaFile $WorkDir $ManagementServer '.settings.json'
-  $s = [ordered]@{ GmsaOu = ''; OperatorGroup = ''; GapHosts = @(); BuiltInHosts = @(); NetSvc = @(); FileAccess = ''; KerberosEncryption = ''; AcceptedFileServers = @(); LogonRightGroup = ''; GapParallel = $false; FailoverMembers = @(); AliasNames = @(); RetireQuietDays = 0; GmsaPrefix = ''; EarlierGmsaPrefixes = @() }
+  $s = [ordered]@{ GmsaOu = ''; OperatorGroup = ''; GapHosts = @(); BuiltInHosts = @(); NetSvc = @(); FileAccess = ''; KerberosEncryption = ''; AcceptedFileServers = @(); LogonRightGroup = ''; GapParallel = $false; FailoverMembers = @(); AliasNames = @(); RetireQuietDays = 0; GmsaPrefix = ''; EarlierGmsaPrefixes = @(); StartupSettings = $true }
   if (Test-Path $p) { try { $j = Get-Content -Raw $p | ConvertFrom-Json; foreach ($k in @($s.Keys)) { if ($j.PSObject.Properties.Name -contains $k -and $null -ne $j.$k) { $s[$k] = $j.$k } } } catch { Write-GmsaTrace "settings not read: $($_.Exception.Message)" } }
   $s.AcceptedFileServers = @($s.AcceptedFileServers | Where-Object { $_ })
   $s.GapHosts = @($s.GapHosts | Where-Object { $_ }); $s.BuiltInHosts = @($s.BuiltInHosts | Where-Object { $_ }); $s.NetSvc = @($s.NetSvc | Where-Object { $_ })

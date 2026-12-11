@@ -2017,6 +2017,78 @@ $script:GmsaMsAccountsScript = { Get-CimInstance -ClassName Win32_Service -Filte
            ForEach-Object { [pscustomobject]@{ DisplayName = $_.DisplayName; StartName = $_.StartName; State = $_.State; StartMode = $_.StartMode } } }
 
 # --------------------------------------------------------------------------------------------------
+# Start settings: automatic (not delayed) start and recovery restarts (svc-startup step, verify, rollback)
+# --------------------------------------------------------------------------------------------------
+# Runs ON a Milestone server (sent over WinRM as this function's body). -Mode read reports each named service's
+# start settings; set gives every AUTOMATIC one plain automatic start (a delayed one is set back to automatic) and
+# the recovery restarts; restore puts back the rows -Before (as read before set). A Manual service (a failover
+# host's Recording Server, which its Failover Server starts) and a Disabled one are left alone.
+# Observed in testing (Windows 11, XProtect 2024 R2, every domain controller blocked from the host at boot, cached
+# logons on): a service on a gMSA logged on from the host's cached logon only in roughly the first two minutes
+# after boot. A logon about 25 s after boot failed (7038 "the specified domain either does not exist or could not
+# be contacted"), one at 40-90 s succeeded, and every logon from about 2.5 minutes on failed -- also with
+# Automatic (Delayed Start), whose first attempt came about 2.5 minutes after boot, so delayed start kept the
+# services stopped until a domain controller answered. Windows counts a failed logon as a failure (7031) and runs
+# the recovery action: the first restart (60 s) falls inside the window. The installer's recovery actions are two
+# restarts and then none; the third action here is a restart, which Windows repeats for every later failure, so
+# a service that missed the window starts by itself once a domain controller answers. With CachedLogonsCount 0
+# no logon succeeded: every row carries the host's value (CachedLogons) so that verify can say so.
+function Invoke-GmsaStartupOnHost {
+  param([string]$Mode, [string[]]$Names, [object[]]$Before = @(), [int]$ResetSec = 86400, [string]$Actions = 'restart/60000/restart/120000/restart/300000')
+  $read = {
+    param([string]$display)
+    $s = Get-CimInstance Win32_Service -Filter ("DisplayName='{0}'" -f ($display -replace "'", "''"))
+    if (-not $s) { return $null }
+    $p = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$($s.Name)" -ErrorAction SilentlyContinue
+    $delayed = [bool]($p -and $p.PSObject.Properties['DelayedAutostart'] -and [int]$p.DelayedAutostart -eq 1)
+    # FailureActions (REG_BINARY): reset period, two 32-bit placeholders, action count, a placeholder, then
+    # (type, delay ms) per action; type 0 none, 1 restart, 2 reboot, 3 run a command
+    $reset = 0; $acts = @()
+    if ($p -and $p.PSObject.Properties['FailureActions']) {
+      $b = [byte[]]$p.FailureActions
+      if ($b.Length -ge 20) {
+        $reset = [BitConverter]::ToUInt32($b, 0); $n = [BitConverter]::ToUInt32($b, 12)
+        for ($i = 0; $i -lt $n -and (28 + 8 * $i) -le $b.Length; $i++) {
+          $t = [BitConverter]::ToUInt32($b, 20 + 8 * $i); $d = [BitConverter]::ToUInt32($b, 24 + 8 * $i)
+          $w = switch ($t) { 1 { 'restart' } 2 { 'reboot' } 3 { 'run' } default { '""' } }
+          $acts += "$w/$d" } } }
+    [pscustomobject]@{ DisplayName = $display; Name = [string]$s.Name; StartMode = [string]$s.StartMode; State = [string]$s.State
+                       Delayed = $delayed; Reset = [int64]$reset; Actions = ($acts -join '/'); CachedLogons = $cached }
+  }
+  $cached = ''; try { $cached = [string](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction Stop).CachedLogonsCount } catch {}
+  $sc = { param([string]$line) $o = @(& cmd.exe /c "sc.exe $line" 2>&1 | ForEach-Object { [string]$_ }); [pscustomobject]@{ Rc = $LASTEXITCODE; Text = (($o | Where-Object { $_ -match '\S' }) -join ' ').Trim() } }
+  foreach ($n in @($Names)) {
+    $r = & $read $n
+    if (-not $r) { [pscustomobject]@{ DisplayName = $n; Result = 'MISSING'; Detail = 'service not found'; Before = $null; After = $null }; continue }
+    if ($Mode -eq 'read') { [pscustomobject]@{ DisplayName = $n; Result = 'READ'; Detail = ''; Before = $r; After = $r }; continue }
+    if ($Mode -eq 'set') {
+      if ($r.StartMode -ne 'Auto') { [pscustomobject]@{ DisplayName = $n; Result = 'SKIPPED'; Detail = "start mode $($r.StartMode): left as it is"; Before = $r; After = $r }; continue }
+      $msgs = @()
+      if ($r.Delayed) { $x = & $sc "config `"$($r.Name)`" start= auto"; if ($x.Rc) { $msgs += "automatic start: rc=$($x.Rc) $($x.Text)" } }
+      if ($r.Actions -ne $Actions -or $r.Reset -ne $ResetSec) { $x = & $sc "failure `"$($r.Name)`" reset= $ResetSec actions= $Actions"; if ($x.Rc) { $msgs += "recovery: rc=$($x.Rc) $($x.Text)" } }
+      $a = & $read $n
+      $res = if ($msgs) { 'FAILED' } elseif (-not $r.Delayed -and $r.Actions -eq $Actions -and $r.Reset -eq $ResetSec) { 'NO CHANGE' } else { 'OK' }
+      [pscustomobject]@{ DisplayName = $n; Result = $res; Detail = ($msgs -join '; '); Before = $r; After = $a }; continue
+    }
+    if ($Mode -eq 'restore') {
+      $b = @($Before | Where-Object { $_ -and [string]$_.DisplayName -eq $n }) | Select-Object -First 1
+      if (-not $b) { [pscustomobject]@{ DisplayName = $n; Result = 'SKIPPED'; Detail = 'no recorded settings'; Before = $r; After = $r }; continue }
+      $msgs = @()
+      if ([string]$b.StartMode -eq 'Auto' -and [bool]$b.Delayed -and -not $r.Delayed) { $x = & $sc "config `"$($r.Name)`" start= delayed-auto"; if ($x.Rc) { $msgs += "start: rc=$($x.Rc) $($x.Text)" } }
+      elseif ([string]$b.StartMode -eq 'Auto' -and -not [bool]$b.Delayed -and $r.Delayed) { $x = & $sc "config `"$($r.Name)`" start= auto"; if ($x.Rc) { $msgs += "start: rc=$($x.Rc) $($x.Text)" } }
+      if ([string]$b.Actions -ne $r.Actions -or [int64]$b.Reset -ne $r.Reset) {
+        $act = if ([string]$b.Actions) { [string]$b.Actions } else { '""' }
+        $x = & $sc "failure `"$($r.Name)`" reset= $([int64]$b.Reset) actions= $act"; if ($x.Rc) { $msgs += "recovery: rc=$($x.Rc) $($x.Text)" } }
+      $a = & $read $n
+      [pscustomobject]@{ DisplayName = $n; Result = $(if ($msgs) { 'FAILED' } else { 'RESTORED' }); Detail = ($msgs -join '; '); Before = $r; After = $a }
+    }
+  }
+}
+function Invoke-GmsaLiveStartup { param([string]$Computer, [string]$Mode, [string[]]$Names, [object[]]$Before = @())
+  return @(Invoke-GmsaRemote $Computer ${function:Invoke-GmsaStartupOnHost} @($Mode, [string[]]$Names, @($Before)))
+}
+
+# --------------------------------------------------------------------------------------------------
 # Registration and Kerberos checks (lib/Registration.ps1, lib/Kerberos.ps1)
 # --------------------------------------------------------------------------------------------------
 # Runs ON a Milestone server (sent over WinRM as this function's body; the tests run it locally against a
@@ -2545,6 +2617,7 @@ function Get-GmsaLiveProvider {
     StartFsGrant     = { param($Detail) Start-GmsaLiveFsGrant $Detail }
     NetSvc           = { param($Detail, $ManagementServer, $Domain) Set-GmsaLiveNetworkService $Detail $ManagementServer $Domain }
     NetSvcFallback   = { param($Detail, $Domain) Set-GmsaLiveNetSvcFallback $Detail $Domain }
+    Startup          = { param($Computer, $Mode, $Names, $Before) Invoke-GmsaLiveStartup $Computer $Mode @($Names) @($Before) }
     MobileRole       = { param($HostName, $ManagementServer, $Domain) $id = Get-GmsaMobileIdentity $HostName $ManagementServer $Domain; $st = Get-GmsaLiveMobileRoleState $id.Sid; $st | Add-Member -NotePropertyName Identity -NotePropertyValue $id.Name -PassThru }
     HostPassword     = { [bool]$script:LiveHostCred }
     SetHostCred      = { param($Cred) $script:LiveHostCred = $Cred }

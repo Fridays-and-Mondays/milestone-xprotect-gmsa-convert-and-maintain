@@ -18,7 +18,7 @@ $script:GmsaPhaseNames = [ordered]@{
   '3' = "Management Server: add each failover gMSA with least permissions (role 'Failover Server service': Management Server Connect only, no client logon, not an administrator)"
   '4' = 'Failover recorders, before their primaries'
   '5' = 'Primary recorders, in waves within failover capacity'
-  '6' = 'Milestone services to NETWORK SERVICE (hosts not converted)'
+  '6' = 'Milestone services: NETWORK SERVICE (hosts not converted); recovery restarts (hosts on their gMSA)'
   '7' = 'Active Directory: Kerberos SPNs to the gMSAs'
   '8' = 'Verify'
 }
@@ -169,6 +169,17 @@ function Get-GmsaChangeBrief {
         Recording = 'None.'
         Backout   = "Set the services back to $($d.From) (Services console, with its password) and restore the Data Collector's idp.sec from idp.sec.pre-netsvc.bak, then restart them. The rights added for NETWORK SERVICE can stay; the member of role 'Mobile Server service' can be removed in the Management Client (Roles)."
         Verify    = "gmsactl verify (NETWORK SERVICE line for $t); the Mobile Server answers its clients; the Management Client's System Monitor shows $t."
+      }
+    }
+    'svc-startup' {
+      return [pscustomobject]@{
+        Plain     = "Keep $(@($d.Services) -join ' and ') on $t from staying stopped after a failed start: restart them when they fail, also when the gMSA logon fails because no domain controller answered, and keep trying until one does."
+        Operation = "For each automatic service: recovery actions restart after 1, 2 and 5 minutes, then every 5 minutes, failure count reset after one day (sc.exe failure reset= 86400 actions= restart/60000/restart/120000/restart/300000); a service set to Automatic (Delayed Start) is set to Automatic (sc.exe config start= auto), because with no domain controller the cached logon worked only in the first minutes after boot. Manual and Disabled services are not changed. The values found are kept in the work folder (<host>.startup-before.json)."
+        Scope     = "Host ${t}: these services only."
+        Impact    = 'Nothing restarts now. The settings take effect at the next failure or boot.'
+        Recording = 'None.'
+        Backout   = "gmsactl rollback of this host puts the recorded values back. By hand: sc.exe failure <service> with the reset and actions recorded in <host>.startup-before.json (and sc.exe config <service> start= delayed-auto where it was delayed)."
+        Verify    = "gmsactl verify (start settings line for $t); sc.exe qc and sc.exe qfailure on each service."
       }
     }
     'ad-spn' {

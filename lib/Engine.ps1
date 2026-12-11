@@ -387,16 +387,21 @@ function Show-GmsaPlan {
       'ad-spn'           { Write-GmsaPlan "  $($s.Id): move $(@($d.Spns).Count) VideoOS SPN(s) ($($d.Ports)) to $($d.Gmsa)$(if ($d.From) { " from $($d.From) if registered there" })" }
       'ad-spn-http'      { Write-GmsaPlan "  $($s.Id): register $(@($d.Spns) -join ', ') on $($d.Account), the account that opens IIS tickets on $($s.Target) (other names in use: $($d.Aliases))" }
       'svc-netsvc'       { Write-GmsaPlan "  $($s.Id): $(@($d.Services) -join ', ') on $($s.Target) from $($d.From) to NETWORK SERVICE (services restart)" }
+      'svc-startup'      { Write-GmsaPlan "  $($s.Id): $(@($d.Services) -join ', ') on $($s.Target): restart after 1, 2 and 5 minutes, then every 5 minutes, when it fails (also a failed logon at boot); automatic start, not delayed" }
       'verify'           { Write-GmsaPlan "  $($s.Id): re-read every converted host, its Kerberos SPNs, and every file server" }
     }
   }
 }
 
 function Invoke-GmsaPlanCmd {
-  param([object]$Inventory, [string]$WorkDir, [string]$GroupPrefix, [switch]$IncludeBuiltIn, [int]$PoolReserve = -1, [int]$MaxWave = 0, [switch]$AllowRecordingGap, [switch]$Interactive, [string[]]$AcceptFileServer = @(), [string[]]$AcceptFileServerGroup = @(), [string]$LogonRightGroup = '', [hashtable]$Provider = $null, [switch]$GapParallel)
+  param([object]$Inventory, [string]$WorkDir, [string]$GroupPrefix, [switch]$IncludeBuiltIn, [int]$PoolReserve = -1, [int]$MaxWave = 0, [switch]$AllowRecordingGap, [switch]$Interactive, [string[]]$AcceptFileServer = @(), [string[]]$AcceptFileServerGroup = @(), [string]$LogonRightGroup = '', [hashtable]$Provider = $null, [switch]$GapParallel,
+        [object]$NoStartupSettings = $null)   # $true/$false: -NoStartupSettings given (kept in the settings); $null: the kept choice (default: set them)
   # Per-host choices instead of switches: recorders that no failover covers, and recorders on a
   # built-in account. Asked in an interactive run, remembered in <ms>.settings.json, reused unattended.
   $set = Read-GmsaSettings $WorkDir $Inventory.ManagementServer
+  if ($null -ne $NoStartupSettings -and [bool]$set.StartupSettings -eq [bool]$NoStartupSettings) {
+    $set.StartupSettings = -not [bool]$NoStartupSettings; Save-GmsaSettings $WorkDir $Inventory.ManagementServer $set
+    Write-GmsaInfo "start settings (delayed start, recovery restarts): $(if ($set.StartupSettings) { 'set on hosts on their gMSA' } else { 'left as they are (-NoStartupSettings; plan with -NoStartupSettings:$false to set them again)' })" }
   # gMSA account names: asked once per Management Server (-GmsaPrefix sets it unattended), then kept
   if ($Interactive -and -not $set.GmsaPrefix) {
     $ex = @($Inventory.Hosts | Where-Object { @(@($_.Roles) | Where-Object { $script:ConvertRoles -contains $_ }).Count } | Select-Object -First 3 | ForEach-Object { Get-GmsaShortName $_.Host })
@@ -498,7 +503,7 @@ function Invoke-GmsaPlanCmd {
     Save-GmsaSettings $WorkDir $Inventory.ManagementServer $set
   } elseif ($gap -or $bi -or $nsv) { Write-GmsaInfo "choices saved by an earlier interactive plan: without failover $(if ($gap) { $gap -join ', ' } else { 'none' }); built-in $(if ($bi) { $bi -join ', ' } else { 'none' }); to NETWORK SERVICE $(if ($nsv) { $nsv -join ', ' } else { 'none' })" }
   if ($Interactive) { Save-GmsaSettings $WorkDir $Inventory.ManagementServer $set }
-  $plan = New-GmsaPlan -Inventory $Inventory -GroupPrefix $GroupPrefix -IncludeBuiltIn:$IncludeBuiltIn -PoolReserve $PoolReserve -MaxWave $MaxWave -AllowRecordingGap:$AllowRecordingGap -GapHosts $gap -BuiltInHosts $bi -NetSvc $nsv -FileAccess $fa -AcceptedFileServers $acc -LogonRightGroup $lrg -PriorOld $prior -GapParallel:($GapParallel -or ($set.Contains('GapParallel') -and [bool]$set.GapParallel))
+  $plan = New-GmsaPlan -Inventory $Inventory -GroupPrefix $GroupPrefix -IncludeBuiltIn:$IncludeBuiltIn -PoolReserve $PoolReserve -MaxWave $MaxWave -AllowRecordingGap:$AllowRecordingGap -GapHosts $gap -BuiltInHosts $bi -NetSvc $nsv -FileAccess $fa -AcceptedFileServers $acc -LogonRightGroup $lrg -PriorOld $prior -GapParallel:($GapParallel -or ($set.Contains('GapParallel') -and [bool]$set.GapParallel)) -NoStartupSettings:(-not [bool]$set.StartupSettings)
   Show-GmsaPlan $plan
   $path = Get-GmsaFile $WorkDir $Inventory.ManagementServer '.plan.json'
   # A new plan id (the plan changed) must not redo steps that are identical in the previous plan and finished
@@ -1332,6 +1337,7 @@ function Invoke-GmsaApply {
         'convert-failover' { ' -- users signed in to the host are signed out; the host may reboot once' }
         'convert-wave'     { ' -- fail over, convert (users signed in to the host are signed out), fail back, settle, test' }
         'svc-netsvc'       { ' -- the services restart; the Mobile Server is unavailable for about a minute (no Management Server restart or app-pool recycle)' }
+        'svc-startup'      { ' -- no restart: takes effect at the next boot or failure' }
         default            { '' } }))
     $mobLabel = ''
     if ((Test-GmsaNotifyOn) -and $s.Kind -eq 'svc-netsvc' -and @($s.Detail.Services) -contains 'Milestone XProtect Mobile Server') {
@@ -1403,6 +1409,14 @@ function Invoke-GmsaApply {
                              $notes = @($l | Where-Object { $_ -match "role|Mobile Server (restarted|channels)|recycled|^NOTE|^WARNING" })
                              foreach ($n in $notes) { if ($n -match '^(NOTE|WARNING)') { Write-GmsaWarn "  $n" } else { Write-GmsaInfo "  $n" } }
                              "$(@($s.Detail.Services) -join ', ') now NETWORK SERVICE$(if ($notes) { '; ' + ($notes -join '; ') })" }
+        'svc-startup'      { $rows = @(& $Provider.Startup $s.Target 'set' @($s.Detail.Services) @())
+                             Save-GmsaStartupBefore $WorkDir $s.Target $rows
+                             foreach ($r in $rows) { Write-GmsaInfo "  $($r.DisplayName): $($r.Result)$(if ($r.Before -and $r.Result -eq 'OK') { " (was $($r.Before.StartMode)$(if ($r.Before.Delayed) { ' (Delayed Start)' }), recovery '$($r.Before.Actions)')" })$(if ($r.Detail) { " -- $($r.Detail)" })" }
+                             $nc = Get-GmsaNoCachedLogonText $rows; if ($nc) { Write-GmsaWarn "  $nc" }
+                             $bad = @($rows | Where-Object { $_.Result -in 'FAILED', 'MISSING' })
+                             if ($bad) { throw "$($s.Target): $(@($bad | ForEach-Object { "$($_.DisplayName): $($_.Result) $($_.Detail)" }) -join '; ')" }
+                             $ok = @($rows | Where-Object { $_.Result -eq 'OK' })
+                             if (-not $ok) { 'NO CHANGE' } else { "$($ok.Count) service(s): restart after 1, 2 and 5 minutes, then every 5; automatic start" } }
         'verify'           { if (Test-GmsaNotifyOn) { $script:GmsaFindingSink = New-Object System.Collections.ArrayList }
                              try { $v = Invoke-GmsaVerify -Provider $Provider -Plan $Plan -Inventory $Inventory -WorkDir $WorkDir }
                              finally { if ($null -ne $script:GmsaFindingSink) { $fx = @($script:GmsaFindingSink); $script:GmsaFindingSink = $null; Send-GmsaNoticeVerify -Plan $Plan -Inventory $Inventory -Findings $fx } }
@@ -1441,6 +1455,14 @@ function Invoke-GmsaApply {
 # ===================================================================================================
 # verify
 # ===================================================================================================
+# Cached logons off (CachedLogonsCount 0, as some hardening baselines set it on servers): observed in testing, a
+# service on a gMSA then cannot log on, at boot or by hand, until a domain controller answers; with cached logons on
+# it started from the cached logon a minute after boot. '' = not read (nothing said).
+function Get-GmsaNoCachedLogonText { param([object[]]$Rows)
+  $v = @(@($Rows) | Where-Object { $_ -and $_.Before -and $_.Before.PSObject.Properties.Name -contains 'CachedLogons' } | ForEach-Object { [string]$_.Before.CachedLogons } | Select-Object -First 1)
+  if (-not $v -or $v[0] -ne '0') { return '' }
+  return 'cached logons are off on this host (Winlogon CachedLogonsCount = 0): its gMSA services cannot start while no domain controller answers -- not at boot, not by hand, not by the recovery restarts. With 1 or more (Windows default 10; the DISA STIG allows up to 10) they start from the cached logon. gmsactl does not change it: it is a hardening policy setting.'
+}
 function Invoke-GmsaVerify {
   param([hashtable]$Provider, [object]$Plan, [object]$Inventory, [string]$WorkDir = '')   # WorkDir: also update the status reports
   Write-GmsaHeading "Verify: $($Plan.ManagementServer)"
@@ -1485,6 +1507,18 @@ function Invoke-GmsaVerify {
         Write-GmsaFinding 'ok' $st.Target "Mobile Server signs in as $($mr.Identity), in role 'Mobile Server service' (Management Server Connect, Read, Edit)"; $passed++
         if (@($mr.Admin).Count) { Write-GmsaFinding 'warn' $st.Target "$($mr.Identity) is also in $(@($mr.Admin) -join ', '): the Mobile Server does not need it; remove it there if nothing else on that host signs in as $($mr.Identity)" }
       } else { Write-GmsaFinding 'fail' $st.Target "$($mr.Identity) is not in role 'Mobile Server service'$(if (@($mr.Roles).Count) { " (in: $(@($mr.Roles) -join ', '))" }): run apply for this step"; $failed++ }
+    }
+  }
+  # Start settings (svc-startup): each automatic service still starts without delay and restarts when it fails
+  if ($Provider.ContainsKey('Startup')) {
+    foreach ($st in @($Plan.Steps | Where-Object { $_.Kind -eq 'svc-startup' })) {
+      try { $rows = @(& $Provider.Startup $st.Target 'read' @($st.Detail.Services) @()) } catch { Write-GmsaFinding 'warn' $st.Target "start settings not read: $($_.Exception.Message)"; continue }
+      $off = @($rows | Where-Object { $_.Before -and [string]$_.Before.StartMode -eq 'Auto' -and -not (-not [bool]$_.Before.Delayed -and [string]$_.Before.Actions -eq $script:GmsaStartupActions) } |
+               ForEach-Object { "$(([string]$_.DisplayName) -replace '^Milestone XProtect ', '') ($(if ($_.Before.Delayed) { 'Delayed Start' } else { 'automatic' }), recovery '$($_.Before.Actions)')" })
+      if ($off) { Write-GmsaFinding 'warn' $st.Target "start settings changed since gmsactl set them: $($off -join '; ') -- with no domain controller at boot it may stay stopped (run apply for this step)" }
+      else { Write-GmsaFinding 'ok' $st.Target "$(@($rows | Where-Object { $_.Before }).Count) service(s): automatic start, restart after 1, 2 and 5 minutes, then every 5"; $passed++ }
+      $nc = Get-GmsaNoCachedLogonText $rows
+      if ($nc) { Write-GmsaFinding 'warn' $st.Target $nc }
     }
   }
   # File-server access through AD groups: each gMSA in the groups its old account had the access through

@@ -27,7 +27,7 @@ function New-GmsaMockState {
     Syncs = @(); SyncDenied = $false
     FsRunning = 0; FsMaxParallel = 0; FailFsOn = @()
     # registration (lib/Registration.ps1): host -> broken components ('rec', 'fo', 'dc', 'secret'); failover -> last takeover
-    RegBroken = @{}; Takeovers = @{}; TakeoverFails = @(); StartFails = @(); Registered = @()
+    RegBroken = @{}; Takeovers = @{}; TakeoverFails = @(); StartFails = @(); Registered = @(); StartupFail = @(); CachedLogons = @{}
     # Kerberos (lib/Kerberos.ps1)
     KrbSkew = @{}; KrbChannel = @{}; KrbNotAllowed = @(); KrbLateGroup = @{}; KrbEnc = @{}; KrbRestarted = @{}; KrbRenewFixes = @(); KrbMissing = @()
     AcctEnc = @{}; NoAesKey = @(); NoLogonRight = @(); FailCause = @{}; FsFactsThrow = $false; BankFail = @{}; StorageGrants = @{}; MergePolls = @{}; WorkerOut = @{}; Slept = [Collections.ArrayList]::new(); LogonPolicy = @{}; LocalGrants = @{}; AcctGroups = @{}; GroupNames = @{}; RemovedArchives = @(); KrbTarget = 'AES256'; KrbDcDown = @(); KrbDcPolicy = @{}; KrbTickets = @(); KrbSpnAccts = @(); KrbHostPolicy = @{}; Dcs = @(); Llts = @{}; EventReads = 0
@@ -201,6 +201,29 @@ function Get-GmsaMockProvider {
                          foreach ($s in @($h.Services | Where-Object { @($Detail.Services) -contains $_.DisplayName })) { $s.StartName = 'NT AUTHORITY\NetworkService'; if (-not ($isFo -and $s.DisplayName -eq 'Milestone XProtect Recording Server')) { $s.State = 'Running' } }
                          [void]$script:GmsaMock.History.Add("netsvcfallback $($Detail.Host) $(@($Detail.Services) -join ',') storage=$(@($Detail.StoragePaths) -join ',')")
                          @(@($Detail.Services) | ForEach-Object { "RESULT $_ = NT AUTHORITY\NetworkService/Running" }) }
+    # start settings: each mock service starts as the XProtect installer leaves it (Automatic, recovery: two restarts
+    # after 60 s, reset after 600 s); StartupFail lists hosts whose change fails
+    Startup          = { param($Computer, $Mode, $Names, $Before) $h = Get-GmsaMockHost $script:GmsaMock $Computer
+                         if (-not $h -or -not $h.Reachable) { throw "${Computer}: WinRM unreachable" }
+                         [void]$script:GmsaMock.History.Add("startup $Mode $((($Computer -split '\.')[0]).ToUpper()) $(@($Names) -join ',')")
+                         $cl = if ($script:GmsaMock.CachedLogons.ContainsKey((($Computer -split '\.')[0]).ToUpper())) { [string]$script:GmsaMock.CachedLogons[(($Computer -split '\.')[0]).ToUpper()] } else { '10' }
+                         $snap = { param($s) [pscustomobject]@{ DisplayName = [string]$s.DisplayName; Name = [string]$s.Name; StartMode = [string]$s.StartMode; State = [string]$s.State; Delayed = [bool]$s.Delayed; Reset = [int64]$s.Reset; Actions = [string]$s.Actions; CachedLogons = $cl } }
+                         foreach ($n in @($Names)) {
+                           $s = @($h.Services | Where-Object { $_.DisplayName -eq $n }) | Select-Object -First 1
+                           if (-not $s) { [pscustomobject]@{ DisplayName = $n; Result = 'MISSING'; Detail = 'service not found'; Before = $null; After = $null }; continue }
+                           foreach ($p in @(@('Delayed', $false), @('Reset', [int64]600), @('Actions', 'restart/60000/restart/60000'))) { if ($s.PSObject.Properties.Name -notcontains $p[0]) { $s | Add-Member -NotePropertyName $p[0] -NotePropertyValue $p[1] } }
+                           $b = & $snap $s
+                           if ($Mode -eq 'read') { [pscustomobject]@{ DisplayName = $n; Result = 'READ'; Detail = ''; Before = $b; After = $b }; continue }
+                           if ($Mode -eq 'set') {
+                             if ($b.StartMode -ne 'Auto') { [pscustomobject]@{ DisplayName = $n; Result = 'SKIPPED'; Detail = "start mode $($b.StartMode): left as it is"; Before = $b; After = $b }; continue }
+                             if (@($script:GmsaMock.StartupFail) -contains (($Computer -split '\.')[0]).ToUpper()) { [pscustomobject]@{ DisplayName = $n; Result = 'FAILED'; Detail = 'recovery: rc=5 Access is denied.'; Before = $b; After = $b }; continue }
+                             $same = -not $b.Delayed -and $b.Actions -eq $script:GmsaStartupActions -and $b.Reset -eq 86400
+                             $s.Delayed = $false; $s.Actions = $script:GmsaStartupActions; $s.Reset = [int64]86400
+                             [pscustomobject]@{ DisplayName = $n; Result = $(if ($same) { 'NO CHANGE' } else { 'OK' }); Detail = ''; Before = $b; After = (& $snap $s) }; continue }
+                           $r0 = @(@($Before) | Where-Object { $_ -and [string]$_.DisplayName -eq $n }) | Select-Object -First 1
+                           if (-not $r0) { [pscustomobject]@{ DisplayName = $n; Result = 'SKIPPED'; Detail = 'no recorded settings'; Before = $b; After = $b }; continue }
+                           $s.Delayed = [bool]$r0.Delayed; $s.Actions = [string]$r0.Actions; $s.Reset = [int64]$r0.Reset
+                           [pscustomobject]@{ DisplayName = $n; Result = 'RESTORED'; Detail = ''; Before = $b; After = (& $snap $s) } } }
     NetSvc           = { param($Detail, $ManagementServer, $Domain) $h = Get-GmsaMockHost $script:GmsaMock $Detail.Host
                          foreach ($s in @($h.Services | Where-Object { @($Detail.Services) -contains $_.DisplayName })) { $s.StartName = 'NT AUTHORITY\NetworkService'; $s.State = 'Running' }
                          if (@($Detail.Services) -contains 'Milestone XProtect Mobile Server') { $ms = (($ManagementServer -split '\.')[0]).ToUpper(); $hn = (($Detail.Host -split '\.')[0]).ToUpper()

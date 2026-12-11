@@ -6,6 +6,26 @@ the servers, audits where each service account is used, plans the change, applie
 keeps cameras recording, and checks the result. Details: `README.md`, `CHANGE-MANAGEMENT.md`,
 `KERBEROS-SPN.md` and `MOBILE-SERVER-ACCOUNT.md` in the zip.
 
+## Changes in 0.2.1
+
+**Recorders start after a reboot while no domain controller answers.** Observed in testing (Windows 11,
+XProtect 2024 R2, every domain controller blocked from the recorder at boot): a service on a gMSA signs in
+from the host's cached logon, but only in roughly the first two minutes after boot. A logon in the first
+seconds fails (7038), and every logon from about 2.5 minutes on fails until a domain controller answers. The
+XProtect installer's recovery actions restart a service twice and then stop.
+
+- **New plan step `startup:<host>` (phase 6)** on every host that runs on its gMSA: each automatic Milestone
+  service is restarted after 1, 2 and 5 minutes, then every 5 minutes, when it fails (failure count reset
+  after one day), and a service set to Automatic (Delayed Start) is set back to Automatic (delayed start kept
+  the services stopped in testing). Manual and Disabled services are left alone; nothing restarts. The
+  values found are kept in the work folder (`<host>.startup-before.json`) and a rollback of the host puts
+  them back. `-NoStartupSettings` at plan leaves the step out (kept in the settings).
+- **Cached logons off reported:** apply and verify warn on each converted host where `CachedLogonsCount` is
+  0. There, in testing, the gMSA services could not start (at boot, by the recovery restarts or by hand)
+  until a domain controller answered. gmsactl does not change this policy setting.
+- **verify** checks that the start settings are still in place.
+- README: "Starting when no domain controller answers".
+
 ## Changes in 0.2.0
 
 First public release.

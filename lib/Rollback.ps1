@@ -16,6 +16,38 @@
 # the server admin, brought it back ("Recording server ... started"). The gMSA, its group and the file-server
 # rights stay; the next apply converts the host again.
 
+# Start settings (svc-startup step): what each service had before gmsactl first changed it, kept per host in the
+# work folder (<host>.startup-before.json) so that a rollback puts it back. A later run never overwrites a service
+# already recorded: the first values are the ones from before gmsactl.
+function Get-GmsaStartupBeforePath { param([string]$WorkDir, [string]$Computer) return (Join-Path (Get-GmsaLogDir $WorkDir) ((Get-GmsaSafeName (Get-GmsaShortName $Computer)) + '.startup-before.json')) }
+function Read-GmsaStartupBefore { param([string]$WorkDir, [string]$Computer)
+  $p = Get-GmsaStartupBeforePath $WorkDir $Computer
+  if (-not (Test-Path $p)) { return @() }
+  # assigned first: Windows PowerShell 5.1's ConvertFrom-Json writes a JSON array to the pipeline as ONE object,
+  # so piping it straight into Where-Object would return a single item holding every row
+  try { $j = Get-Content -Raw $p | ConvertFrom-Json; return @($j | Where-Object { $_ }) } catch { return @() }
+}
+function Save-GmsaStartupBefore { param([string]$WorkDir, [string]$Computer, [object[]]$Rows)
+  $have = @(Read-GmsaStartupBefore $WorkDir $Computer)
+  $add = @(@($Rows) | Where-Object { $_ -and $_.Result -eq 'OK' -and $_.Before } | ForEach-Object {
+      $b = $_.Before; [pscustomobject][ordered]@{ DisplayName = [string]$b.DisplayName; StartMode = [string]$b.StartMode; Delayed = [bool]$b.Delayed; Reset = [int64]$b.Reset; Actions = [string]$b.Actions } })
+  $add = @($add | Where-Object { $n = $_.DisplayName; -not @($have | Where-Object { [string]$_.DisplayName -eq $n }).Count })
+  if (-not $add) { return }
+  ConvertTo-Json -InputObject @(@($have) + @($add)) -Depth 4 | Set-Content -Path (Get-GmsaStartupBeforePath $WorkDir $Computer) -Encoding UTF8
+}
+# Puts back the recorded start settings of a rolled-back host. Never fails the rollback: a problem is a warning.
+function Restore-GmsaStartupIfSaved { param([hashtable]$Provider, [string]$WorkDir, [string]$Computer)
+  $before = @(Read-GmsaStartupBefore $WorkDir $Computer)
+  if (-not $before -or -not $Provider.ContainsKey('Startup')) { return }
+  try {
+    $rows = @(& $Provider.Startup $Computer 'restore' @($before | ForEach-Object { [string]$_.DisplayName }) $before)
+    $bad = @($rows | Where-Object { $_.Result -eq 'FAILED' })
+    if ($bad) { Write-GmsaWarn "  ${Computer}: start settings not all put back: $(@($bad | ForEach-Object { "$($_.DisplayName): $($_.Detail)" }) -join '; ')"; return }
+    Remove-Item (Get-GmsaStartupBeforePath $WorkDir $Computer) -ErrorAction SilentlyContinue
+    Write-GmsaInfo "  ${Computer}: start type and recovery actions put back as they were before gmsactl ($(@($rows | Where-Object { $_.Result -eq 'RESTORED' }).Count) service(s))"
+  } catch { Write-GmsaWarn "  ${Computer}: start settings not put back: $($_.Exception.Message)" }
+}
+
 # Hosts whose conversion failed and left an automatic Milestone service stopped on the gMSA.
 function Get-GmsaStoppedAfterFailure {
   param([hashtable]$Provider, [object]$Plan, [string]$WorkDir)
@@ -85,6 +117,7 @@ function Invoke-GmsaRollback {
         $note = "NETWORK SERVICE ($why)$(if ($tmp) { "; $tmp" })$(if ($unc) { "; file-server archives $($unc -join ', ') need the computer account $h`$ -- not granted, unreachable until converted again" })"
         Write-GmsaResult "rollback:$h" $h 'roll back to NETWORK SERVICE' 'OK' @{ reason = $note; detail = (@($lines) -join ' | ') }
         Write-GmsaOk "  ${h}: running on NETWORK SERVICE"; if ($unc) { Write-GmsaWarn "  ${h}: archives on file servers ($($unc -join ', ')) are not reachable as its computer account until it is converted again" }
+        Restore-GmsaStartupIfSaved $Provider $WorkDir $h
         $done++; $res[$h] = "OK (NETWORK SERVICE: $why)"
       } catch { Write-GmsaResult "rollback:$h" $h 'roll back to NETWORK SERVICE' 'FAILED' @{ reason = $_.Exception.Message }; Write-GmsaFail "  ${h}: $($_.Exception.Message)"; $failed++; $res[$h] = "NETWORK SERVICE fallback failed: $($_.Exception.Message)" }
       continue
@@ -120,6 +153,7 @@ function Invoke-GmsaRollback {
       $off = @($lines | Where-Object { $_ -match 'registration to the management server is broken' })
       if ($off) { throw "the Recording Server runs but reports its registration broken: run Server Configurator on $h (Register)" }
       Write-GmsaResult "rollback:$h" $h 'roll back to old account' 'OK' @{ detail = (@($lines) -join ' | ') }
+      Restore-GmsaStartupIfSaved $Provider $WorkDir $h
       Write-GmsaOk "  ${h}: back on its old account(s)"; $done++; $res[$h] = 'OK'
     } catch { Write-GmsaResult "rollback:$h" $h 'roll back to old account' 'FAILED' @{ reason = $_.Exception.Message }; Write-GmsaFail "  ${h}: $($_.Exception.Message)"; $failed++; $res[$h] = "rollback failed: $($_.Exception.Message)" }
   }
